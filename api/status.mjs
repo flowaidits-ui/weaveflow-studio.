@@ -1,3 +1,4 @@
+
 export async function GET(request) {
   try {
     if (!process.env.FAL_KEY) {
@@ -18,7 +19,7 @@ export async function GET(request) {
     }
 
     const response = await fetch(
-      `https://queue.fal.run/fal-ai/kling-video/v2.6/standard/motion-control/requests/${encodeURIComponent(requestId)}/status`,
+      `https://queue.fal.run/fal-ai/kling-video/requests/${encodeURIComponent(requestId)}/status`,
       {
         headers: {
           Authorization: `Key ${process.env.FAL_KEY}`
@@ -31,6 +32,7 @@ export async function GET(request) {
     return Response.json(result, {
       status: response.status
     });
+
   } catch (error) {
     return Response.json(
       { error: error.message || "Server error" },
