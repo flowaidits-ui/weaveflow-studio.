@@ -198,6 +198,7 @@ const nodeTypes = {
   asset: AssetNode,
   kling: KlingNode
 };
+
 export default function App() {
   const [nodes, setNodes, onNodesChange] =
     useNodesState(initialNodes);
@@ -218,12 +219,12 @@ export default function App() {
 
   const model =
     nodes.find(
-      (n) => n.id === selected && n.type === "kling"
-    ) || nodes.find((n) => n.type === "kling");
+      n => n.id === selected && n.type === "kling"
+    ) || nodes.find(n => n.type === "kling");
 
   const updateModel = (key, value) => {
-    setNodes((current) =>
-      current.map((n) =>
+    setNodes(current =>
+      current.map(n =>
         n.type === "kling"
           ? {
               ...n,
@@ -238,8 +239,8 @@ export default function App() {
   };
 
   const onConnect = useCallback(
-    (params) =>
-      setEdges((current) =>
+    params =>
+      setEdges(current =>
         addEdge(
           {
             ...params,
@@ -256,8 +257,8 @@ export default function App() {
 
     const preview = URL.createObjectURL(file);
 
-    setNodes((current) =>
-      current.map((n) =>
+    setNodes(current =>
+      current.map(n =>
         n.id === id
           ? {
               ...n,
@@ -278,8 +279,6 @@ export default function App() {
   };
 
   const uploadToCloudinary = async (file, resourceType) => {
-    setNotice(`Menyiapkan upload ${resourceType}...`);
-
     const signResponse = await fetch("/api/upload", {
       method: "POST",
       headers: {
@@ -294,7 +293,8 @@ export default function App() {
 
     if (!signResponse.ok) {
       throw new Error(
-        signatureData.error || "Gagal membuat tanda tangan upload."
+        signatureData.error ||
+        "Gagal membuat tanda tangan upload."
       );
     }
 
@@ -318,15 +318,150 @@ export default function App() {
 
     if (!uploadResponse.ok) {
       throw new Error(
-        uploadData.error?.message || "Upload Cloudinary gagal."
+        uploadData.error?.message ||
+        "Upload Cloudinary gagal."
       );
     }
 
     if (!uploadData.secure_url) {
-      throw new Error("URL file dari Cloudinary tidak ditemukan.");
+      throw new Error("URL file tidak ditemukan.");
     }
 
     return uploadData.secure_url;
+  };
+
+  const uploadFiles = async () => {
+    if (busy) return;
+
+    const image = nodes.find(
+      n =>
+        n.type === "asset" &&
+        n.data.kind === "image" &&
+        n.data.fileObject
+    );
+
+    const video = nodes.find(
+      n =>
+        n.type === "asset" &&
+        n.data.kind === "video" &&
+        n.data.fileObject
+    );
+
+    if (!image || !video) {
+      setNotice("Pilih gambar dan video terlebih dahulu.");
+      return;
+    }
+
+    setBusy(true);
+
+    try {
+      let imageUrl = image.data.image_url;
+      let videoUrl = video.data.video_url;
+
+      if (!imageUrl) {
+        setNotice("Mengunggah gambar...");
+        imageUrl = await uploadToCloudinary(
+          image.data.fileObject,
+          "image"
+        );
+      }
+
+      if (!videoUrl) {
+        setNotice("Mengunggah video...");
+        videoUrl = await uploadToCloudinary(
+          video.data.fileObject,
+          "video"
+        );
+      }
+
+      setNodes(current =>
+        current.map(n => {
+          if (n.id === image.id) {
+            return {
+              ...n,
+              data: { ...n.data, image_url: imageUrl }
+            };
+          }
+
+          if (n.id === video.id) {
+            return {
+              ...n,
+              data: { ...n.data, video_url: videoUrl }
+            };
+          }
+
+          return n;
+        })
+      );
+
+      setNotice(
+        "Upload berhasil! Gambar dan video tersimpan di Cloudinary."
+      );
+    } catch (error) {
+      setNotice("Upload gagal: " + error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const run = async () => {
+    if (busy) return;
+
+    const image = nodes.find(
+      n =>
+        n.type === "asset" &&
+        n.data.kind === "image" &&
+        n.data.image_url
+    );
+
+    const video = nodes.find(
+      n =>
+        n.type === "asset" &&
+        n.data.kind === "video" &&
+        n.data.video_url
+    );
+
+    if (!image || !video) {
+      setNotice("Upload gambar dan video terlebih dahulu.");
+      return;
+    }
+
+    setBusy(true);
+    setResult("");
+
+    try {
+      setNotice("Mengirim permintaan ke Kling...");
+
+      const response = await fetch("/api/generate", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          image_url: image.data.image_url,
+          video_url: video.data.video_url,
+          prompt: model?.data.prompt || "",
+          keep_original_sound: model?.data.keepSound ?? true,
+          character_orientation:
+            model?.data.orientation || "video"
+        })
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Permintaan Kling gagal.");
+      }
+
+      setNotice(
+        "Permintaan diterima. Request ID: " +
+        (data.request_id || "tidak tersedia")
+      );
+    } catch (error) {
+      setNotice("Generate gagal: " + error.message);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const exportFlow = () => {
@@ -342,17 +477,12 @@ export default function App() {
     const blob = new Blob(
       [
         JSON.stringify(
-          {
-            nodes: safeNodes,
-            edges
-          },
+          { nodes: safeNodes, edges },
           null,
           2
         )
       ],
-      {
-        type: "application/json"
-      }
+      { type: "application/json" }
     );
 
     const link = document.createElement("a");
@@ -363,9 +493,8 @@ export default function App() {
     URL.revokeObjectURL(link.href);
   };
 
-  const importFlow = async (event) => {
+  const importFlow = async event => {
     const file = event.target.files?.[0];
-
     if (!file) return;
 
     try {
@@ -388,24 +517,19 @@ export default function App() {
     event.target.value = "";
   };
 
-  const addAsset = (kind) => {
+  const addAsset = kind => {
     const id = kind + "-" + Date.now();
 
-    setNodes((current) => [
+    setNodes(current => [
       ...current,
       {
         id,
         type: "asset",
-        position: {
-          x: 100,
-          y: 520
-        },
+        position: { x: 100, y: 520 },
         data: {
           kind,
           title:
-            kind === "image"
-              ? "Image Input"
-              : "Video Input",
+            kind === "image" ? "Image Input" : "Video Input",
           fileName: "",
           preview: "",
           fileObject: null,
@@ -414,95 +538,6 @@ export default function App() {
         }
       }
     ]);
-  };
-  const run = async () => {
-    if (busy) return;
-
-    const image = nodes.find(
-      (n) =>
-        n.type === "asset" &&
-        n.data.kind === "image" &&
-        n.data.fileObject
-    );
-
-    const video = nodes.find(
-      (n) =>
-        n.type === "asset" &&
-        n.data.kind === "video" &&
-        n.data.fileObject
-    );
-
-    if (!image || !video) {
-      setNotice("Pilih gambar karakter dan video referensi terlebih dahulu.");
-      return;
-    }
-
-    setBusy(true);
-    setResult("");
-
-    try {
-      setNotice("Mengunggah gambar ke Cloudinary...");
-
-      const imageUrl = image.data.image_url ||
-        await uploadToCloudinary(image.data.fileObject, "image");
-
-      setNodes((current) =>
-        current.map((n) =>
-          n.id === image.id
-            ? { ...n, data: { ...n.data, image_url: imageUrl } }
-            : n
-        )
-      );
-
-      setNotice("Mengunggah video ke Cloudinary...");
-
-      const videoUrl = video.data.video_url ||
-        await uploadToCloudinary(video.data.fileObject, "video");
-
-      setNodes((current) =>
-        current.map((n) =>
-          n.id === video.id
-            ? { ...n, data: { ...n.data, video_url: videoUrl } }
-            : n
-        )
-      );
-
-      setNotice("Mengirim permintaan ke Kling Motion Control...");
-
-      const response = await fetch("/api/generate", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          image_url: imageUrl,
-          video_url: videoUrl,
-          prompt: model?.data.prompt || "",
-          keep_original_sound: model?.data.keepSound ?? true,
-          character_orientation: model?.data.orientation || "video"
-        })
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || "Permintaan Kling gagal.");
-      }
-
-      if (!data.request_id) {
-        throw new Error("Request ID tidak ditemukan dari fal.ai.");
-      }
-
-      setNotice(
-        "Permintaan berhasil dikirim. Request ID: " + data.request_id
-      );
-
-      setResult("");
-    } catch (error) {
-      setNotice("Terjadi kesalahan: " + error.message);
-    } finally {
-      setBusy(false);
-    }
   };
 
   return (
@@ -539,12 +574,21 @@ export default function App() {
           </button>
 
           <button
+            className="ghost"
+            onClick={uploadFiles}
+            disabled={busy}
+          >
+            <Upload size={16} />
+            {busy ? "Mengunggah..." : "Upload Files"}
+          </button>
+
+          <button
             className="run"
             onClick={run}
             disabled={busy}
           >
             <Play size={15} fill="currentColor" />
-            {busy ? "Memproses..." : "Run workflow"}
+            Generate Video
           </button>
         </div>
       </header>
@@ -653,7 +697,7 @@ export default function App() {
               <label>Prompt</label>
               <textarea
                 value={model.data.prompt}
-                onChange={(e) =>
+                onChange={e =>
                   updateModel("prompt", e.target.value)
                 }
               />
@@ -661,7 +705,7 @@ export default function App() {
               <label>Version</label>
               <select
                 value={model.data.version}
-                onChange={(e) =>
+                onChange={e =>
                   updateModel("version", e.target.value)
                 }
               >
@@ -671,7 +715,7 @@ export default function App() {
               <label>Model quality</label>
               <select
                 value={model.data.model}
-                onChange={(e) =>
+                onChange={e =>
                   updateModel("model", e.target.value)
                 }
               >
@@ -681,7 +725,7 @@ export default function App() {
               <label>Character orientation</label>
               <select
                 value={model.data.orientation}
-                onChange={(e) =>
+                onChange={e =>
                   updateModel("orientation", e.target.value)
                 }
               >
@@ -693,7 +737,7 @@ export default function App() {
                 <input
                   type="checkbox"
                   checked={model.data.keepSound}
-                  onChange={(e) =>
+                  onChange={e =>
                     updateModel("keepSound", e.target.checked)
                   }
                 />
@@ -707,8 +751,8 @@ export default function App() {
               </div>
 
               {nodes
-                .filter((n) => n.type === "asset")
-                .map((n) => (
+                .filter(n => n.type === "asset")
+                .map(n => (
                   <div className="upload-row" key={n.id}>
                     <div className="upload-icon">
                       {n.data.kind === "image" ? (
@@ -741,7 +785,7 @@ export default function App() {
 
                     <input
                       hidden
-                      ref={(element) => {
+                      ref={element => {
                         const refs =
                           n.data.kind === "image"
                             ? imageRef
@@ -755,13 +799,15 @@ export default function App() {
                           ? "image/*"
                           : "video/*"
                       }
-                      onChange={(e) =>
-                        updateAsset(n.id, e.target.files?.[0])
+                      onChange={e =>
+                        updateAsset(
+                          n.id,
+                          e.target.files?.[0]
+                        )
                       }
                     />
                   </div>
                 ))}
-
             </>
           ) : (
             <p>Select a model node to edit settings.</p>
@@ -788,8 +834,4 @@ export default function App() {
       </main>
 
       <footer>
-        WeaveFlow · AI Node Studio · Kling Motion Control
-      </footer>
-    </div>
-  );
-}
+        WeaveFlow · AI Node Studio · K
